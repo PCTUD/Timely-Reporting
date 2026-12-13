@@ -13,11 +13,15 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+# MiniLM is lightweight and fast — good fit for watch data where
+# fields are short and structured rather than long prose
 print("Loading MiniLM model...")
 model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 
 
 def build_embedding_text(watch):
+    # builds a natural-language sentence from structured watch fields
+    # so the model has something meaningful to encode rather than raw key/values
     fields = [
         ("Brand", watch.get("brand")),
         ("Family", watch.get("family")),
@@ -44,6 +48,7 @@ def main():
     batch_size = 100
 
     while True:
+        # paginate via last_id rather than offset — stays fast as the table grows
         response = (
             supabase.table("a-watches")
             .select("*")
@@ -61,6 +66,7 @@ def main():
 
         texts = [build_embedding_text(watch) for watch in watches]
 
+        # skip watches where every field was empty — nothing to embed
         valid_records = [
             (watch, text)
             for watch, text in zip(watches, texts)
@@ -81,6 +87,7 @@ def main():
             updates = []
 
             for (watch, text), embedding in zip(valid_records, embeddings):
+                # pgvector expects a plain bracketed float list as a string
                 vector_string = "[" + ",".join(
                     str(float(value)) for value in embedding
                 ) + "]"
@@ -91,7 +98,6 @@ def main():
                     "embedding": vector_string
                 })
 
-            # Save the batch to Supabase.
             supabase.table("a-watches").upsert(
                 updates,
                 on_conflict="id"
