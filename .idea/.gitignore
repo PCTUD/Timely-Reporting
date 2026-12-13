@@ -9,4 +9,6 @@
 /dataSources/
 /dataSources.local.xml
 
-/.env.local
+.env
+.env.local
+.env.*.local
