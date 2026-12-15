@@ -84,7 +84,24 @@ def save_trends(articles, labels):
         print(f"Cluster {label}: {len(members)} articles → trend ID {trend_id}")
 
 
+def clear_existing_results():
+    # delete any previous run for this alg version so re-runs start clean
+    existing = (
+        supabase.table("trends")
+        .select("id")
+        .eq("alg_vers", ALG_VERSION)
+        .execute()
+    )
+    trend_ids = [row["id"] for row in existing.data]
+    if trend_ids:
+        for tid in trend_ids:
+            supabase.table("trend_articles").delete().eq("trend_id", tid).execute()
+        supabase.table("trends").delete().eq("alg_vers", ALG_VERSION).execute()
+        print(f"Cleared {len(trend_ids)} existing trends for alg_vers={ALG_VERSION}.")
+
+
 def main():
+    clear_existing_results()
     print("Fetching articles...")
     articles = fetch_articles()
     print(f"Found {len(articles)} articles with embeddings.")

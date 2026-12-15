@@ -14,9 +14,9 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# BGE-base produces 768-dim embeddings, better retrieval quality than MiniLM
+# MiniLM produces 384-dim embeddings — swapped here for the A/B comparison
 print("Loading Model...")
-model = SentenceTransformer("BAAI/bge-base-en-v1.5")
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 
 
 def build_embedding_text(article):
