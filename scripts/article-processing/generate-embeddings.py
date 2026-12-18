@@ -1,4 +1,7 @@
+import hashlib
 import os
+import time
+import trafilatura
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 from supabase import create_client
@@ -14,18 +17,41 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+CACHE_DIR = os.path.join(os.path.dirname(__file__), ".cache")
+os.makedirs(CACHE_DIR, exist_ok=True)
+
 # MiniLM produces 384-dim embeddings — swapped here for the A/B comparison
 print("Loading Model...")
 model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 
 
-def build_embedding_text(article):
-    # combines the most semantically meaningful fields into a single sentence
-    # content_text is the heaviest signal; title and source add context
+def cache_path(url):
+    key = hashlib.sha256(url.encode()).hexdigest()
+    return os.path.join(CACHE_DIR, key + ".txt")
+
+
+def fetch_body(url):
+    path = cache_path(url)
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+
+    time.sleep(1.5)
+    downloaded = trafilatura.fetch_url(url)
+    body = trafilatura.extract(downloaded) if downloaded else None
+
+    # write sentinel on failure so we don't retry on every run
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body or "")
+
+    return body or ""
+
+
+def build_embedding_text(article, body):
     fields = [
         ("Title", article.get("title")),
         ("Source", article.get("source_domain")),
-        ("Content", article.get("content_text")),
+        ("Body", body if body.strip() else None),
     ]
 
     return ". ".join(
@@ -38,6 +64,7 @@ def build_embedding_text(article):
 def main():
     total_processed = 0
     total_skipped = 0
+    total_fetch_failed = 0
     last_id = 0
     batch_size = 100
 
@@ -45,7 +72,7 @@ def main():
         # paginate via last_id rather than offset — stays fast as the table grows
         response = (
             supabase.table("source_articles")
-            .select("id, title, source_domain, content_text")
+            .select("id, title, url, source_domain")
             .is_("embedding", "null")
             .gt("id", last_id)
             .order("id")
@@ -58,7 +85,12 @@ def main():
         if not articles:
             break
 
-        texts = [build_embedding_text(article) for article in articles]
+        texts = []
+        for article in articles:
+            body = fetch_body(article["url"])
+            if not body.strip():
+                total_fetch_failed += 1
+            texts.append(build_embedding_text(article, body))
 
         # skip articles where every field was empty — nothing to embed
         valid_records = [
@@ -92,7 +124,7 @@ def main():
                     "embedding": vector_string
                 })
 
-            # update rather than upsert since the rows already exis.
+            # update rather than upsert since the rows already exist
             for update in updates:
                 supabase.table("source_articles").update({
                     "embedding_text": update["embedding_text"],
@@ -106,12 +138,14 @@ def main():
         print(
             f"Processed: {total_processed} | "
             f"Skipped: {total_skipped} | "
+            f"Fetch failed: {total_fetch_failed} | "
             f"Last article ID: {last_id}"
         )
 
     print("\nEmbedding generation complete.")
     print(f"Successfully embedded: {total_processed}")
-    print(f"Skipped: {total_skipped}")
+    print(f"Skipped (no text): {total_skipped}")
+    print(f"Body fetch failed (embedded on title+source only): {total_fetch_failed}")
 
 
 if __name__ == "__main__":

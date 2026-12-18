@@ -14,6 +14,8 @@ dist-ssr
 .env
 CLAUDE.md
 
+scripts/article-processing/.cache/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
